@@ -1,0 +1,5 @@
+[
+  {"MissionId": 1, "NameMission": "Лес и луг", "DescriptionMission": "Звери, растения и звуки. Ищи вправо и вниз."},
+  {"MissionId": 2, "NameMission": "Знакомые слова", "DescriptionMission": "Люди, предметы и признаки. Слова могут идти в обратную сторону."},
+  {"MissionId": 3, "NameMission": "Куда и как", "DescriptionMission": "Вопросы и направления. Ищи также по диагонали."}
+]

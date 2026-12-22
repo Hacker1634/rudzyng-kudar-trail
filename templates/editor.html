@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Кударская тропа — редактор миссий</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='game.css') }}">
+</head>
+<body>
+<main class="shell">
+  <header class="top">
+    <div class="brand"><span class="mark" aria-hidden="true">✦</span><span>Кударская тропа</span></div>
+    <span class="teacher">{{ player.name }}</span>
+  </header>
+  <section class="hero">
+    <h1>Редактор миссий</h1>
+    <p>Добавь восемь кударских слов с русскими подсказками.</p>
+  </section>
+  <section class="panel editor">
+    {% for message in get_flashed_messages() %}<p class="notification" role="status">{{ message }}</p>{% endfor %}
+    {% if error %}<p class="notification wrong" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="{{ url_for('add_mission') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Название<input name="name" maxlength="100" required value="{{ fields.get('name', '') }}"></label>
+      <label>Описание<input name="description" maxlength="300" required value="{{ fields.get('description', '') }}"></label>
+      <label>Раунды в JSON
+        <textarea name="rounds" rows="9" spellcheck="false" required aria-describedby="format">{{ fields.get('rounds', '') }}</textarea>
+      </label>
+      <p class="label" id="format">Для каждого раунда укажи <code>word</code> (4–9 строчных букв) и <code>clue</code> (русская подсказка).</p>
+      <div class="actions">
+        <a class="button secondary" href="{{ url_for('example') }}" target="_blank" rel="noopener">Пример JSON</a>
+        <button class="button primary" type="submit">Добавить миссию</button>
+      </div>
+    </form>
+  </section>
+  <section class="panel editor catalog">
+    <h2>Миссии</h2>
+    <ul>
+      {% for mission in missions %}<li>{{ mission.MissionId }}. {{ mission.NameMission }}</li>{% endfor %}
+    </ul>
+    <a class="portal-link" href="{{ url_for('missions') }}">Список миссий в JSON</a>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4eee3">
+  <title>Кударская тропа</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='game.css') }}">
+  <script defer src="{{ url_for('static', filename='game.js') }}"></script>
+</head>
+<body>
+{% macro csrf() -%}<input type="hidden" name="csrf" value="{{ state.csrf }}">{%- endmacro %}
+{% macro revision() -%}
+  {{ csrf() }}
+  <input type="hidden" name="game" value="{{ game.id }}">
+  <input type="hidden" name="revision" value="{{ game.revision }}">
+{%- endmacro %}
+<main class="shell">
+  <header class="top">
+    <h1 class="brand"><span class="mark" aria-hidden="true">✦</span>Кударская тропа</h1>
+    {% if game %}
+    <form method="post" action="{{ url_for('sets') }}">
+      {{ revision() }}
+      <button class="button secondary small" type="submit">К миссиям</button>
+    </form>
+    {% endif %}
+  </header>
+
+  {% for message in get_flashed_messages() %}
+  <p class="notification" role="status">{{ message }}</p>
+  {% endfor %}
+
+  {% if state and state.player %}
+  <p class="profile">{{ state.player.name }}{% if state.player.points is not none %}<span>{{ state.player.points }} в «Рудзынге»</span>{% endif %}</p>
+  {% endif %}
+
+  {% if error %}
+  <section class="panel error">
+    <p>{{ error }}</p>
+    <a class="button primary" href="{{ url_for('home') }}">К миссиям</a>
+  </section>
+  {% elif not game %}
+  <section class="hero intro">
+    <div><h2>Найди слово на поле</h2><p>По русскому переводу отыщи кударское слово среди букв.</p></div>
+    <img src="{{ url_for('static', filename='contours.webp') }}" width="410" height="280" alt="">
+  </section>
+  <section class="panel missions" aria-labelledby="mission-heading">
+    <h2 id="mission-heading">Выбери миссию</h2>
+    {% for item, rounds in entries %}
+    <form method="post" action="{{ url_for('start_game', mission_id=item.MissionId) }}">
+      {{ csrf() }}
+      <button class="mission" type="submit">
+        <span class="mission-text"><strong>{{ item.NameMission }}</strong><span>{{ item.DescriptionMission }}</span></span>
+        <span class="mission-info">
+          <span>{{ rounds|length }} раундов</span>
+          {% set best = state.best.get(item.MissionId|string) %}
+          {% if best %}<span class="best">Лучший {{ best }}/3</span>{% endif %}
+        </span>
+        <span class="arrow" aria-hidden="true">→</span>
+      </button>
+    </form>
+    {% endfor %}
+  </section>
+  {% elif game.seconds is none %}
+  <div class="progress">
+    <p><strong>Раунд {{ game.round + 1 }} из {{ round_count }}</strong></p>
+    <div class="segments" aria-hidden="true">
+      {% for index in range(round_count) %}
+      <span{% if index < game.round or (index == game.round and game.answer) %} class="done"{% elif index == game.round %} class="current"{% endif %}></span>
+      {% endfor %}
+    </div>
+  </div>
+  <form class="panel play" method="post" action="{{ url_for('move') }}" id="play">
+    {{ revision() }}
+    <div class="workspace">
+      <aside class="clue">
+        <div>
+          <p class="label">{{ "Слово найдено" if game.answer else "Найди слово" }}</p>
+          {% if game.answer %}
+          <h2 lang="os">{{ puzzle.word }}</h2>
+          <p class="length">{{ puzzle.clue }}</p>
+          {% else %}
+          <h2>{{ puzzle.clue }}</h2>
+          {% set length = puzzle.word|length %}
+          <p class="length">{{ length }} {{ "буквы" if length == 4 else "букв" }}</p>
+          {% endif %}
+        </div>
+        <img src="{{ url_for('static', filename='contours.webp') }}" width="410" height="280" alt="">
+        <p class="rule">
+          {% if game.mission == 1 %}Ищи вправо или вниз.
+          {% elif game.mission == 2 %}Слово может идти в любую сторону по строке или столбцу.
+          {% else %}Ищи по строкам, столбцам и диагоналям.{% endif %}
+        </p>
+      </aside>
+      {% if not game.answer %}<input type="hidden" name="ends" value='{{ game.ends|tojson }}' id="ends">{% endif %}
+      <div class="letters" id="letters" role="group" aria-label="Буквенное поле"
+           data-size="{{ game.size }}" data-length="{{ puzzle.word|length }}"{% if game.hinted and not game.answer %} data-hint="{{ game.path[0] }}"{% endif %}>
+        {% for row in game.cells|batch(game.size) %}
+        {% set row_number = loop.index0 %}
+        <div class="letter-row">
+          {% for letter in row %}
+          {% set tile = row_number * game.size + loop.index0 %}
+          <button class="tile{% if game.answer and tile in game.path %} found{% endif %}"
+                  data-tile="{{ tile }}" type="button" aria-pressed="{{ 'true' if game.answer and tile in game.path else 'false' }}"
+                  aria-label="{{ letter }}, строка {{ row_number + 1 }}, столбец {{ loop.index }}"
+                  {% if game.answer %} disabled{% elif tile != 0 %} tabindex="-1"{% endif %}><span lang="os">{{ letter }}</span></button>
+          {% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="actions">
+      {% if game.answer %}
+      <span></span>
+      <p class="feedback correct" id="feedback" role="status">Верно!</p>
+      <button class="button primary" type="submit" name="action" value="next">
+        {{ "Итог миссии" if game.round + 1 == round_count else "Дальше" }} <span aria-hidden="true">→</span>
+      </button>
+      {% else %}
+      <button class="button secondary" type="submit" name="action" value="hint"{% if game.hints >= hint_limit or game.hinted %} disabled{% endif %}>
+        Подсказка <span class="hint-count">{{ hint_limit - game.hints }}</span>
+      </button>
+      <p class="feedback{% if game.notice == 'wrong' %} wrong{% endif %}" id="feedback" role="status">
+        {% if game.notice == 'wrong' %}На этой линии другое слово. Попробуй ещё.
+        {% elif game.notice == 'hint' %}Первая буква подсвечена. Найди последнюю.
+        {% else %}Выбери первую и последнюю буквы.{% endif %}
+      </p>
+      <button class="button primary" type="submit" name="action" value="check" id="check" disabled>
+        Проверить <span aria-hidden="true">→</span>
+      </button>
+      {% endif %}
+    </div>
+    {% if not game.answer %}<noscript><p class="notification">Для выбора букв включи JavaScript.</p></noscript>{% endif %}
+  </form>
+  {% else %}
+  <section class="panel result">
+    <h2>Миссия пройдена</h2>
+    <p class="label">{{ mission.NameMission }}</p>
+    <p class="result-score"><strong>{{ points }}</strong> / 3</p>
+    <p class="label">Баллы за миссию</p>
+    <dl class="stats">
+      <div><dt>Слова</dt><dd>{{ round_count }}/{{ round_count }}</dd></div>
+      <div><dt>Ошибки</dt><dd>{{ game.mistakes }}</dd></div>
+      <div><dt>Подсказки</dt><dd>{{ game.hints }}</dd></div>
+      <div><dt>Время</dt><dd>{{ game.seconds }} с</dd></div>
+    </dl>
+    {% if game.sync == 'saved' %}<p class="portal-status">Баллы отправлены в «Рудзынг».</p>
+    {% elif game.sync == 'unknown' %}<p class="portal-status">«Рудзынг» не подтвердил получение баллов.</p>
+    {% elif game.sync == 'pending' %}<p class="portal-status">Войди, чтобы сохранить баллы в «Рудзынге».</p>{% endif %}
+    {% if not state.player and not state.portal %}
+    <a class="portal-link" href="{{ register_url }}" target="_blank" rel="noopener noreferrer">Регистрация на «Рудзынге»</a>
+    {% endif %}
+    <div class="actions">
+      <form method="post" action="{{ url_for('start_game', mission_id=game.mission) }}">
+        {{ csrf() }}
+        <button class="button secondary" type="submit">Ещё раз</button>
+      </form>
+      {% if next_mission %}
+      <form method="post" action="{{ url_for('start_game', mission_id=next_mission.MissionId) }}">
+        {{ csrf() }}
+        <button class="button primary" type="submit">Следующая миссия <span aria-hidden="true">→</span></button>
+      </form>
+      {% else %}
+      <form method="post" action="{{ url_for('sets') }}">
+        {{ revision() }}
+        <button class="button primary" type="submit">Все миссии <span aria-hidden="true">→</span></button>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if state and state.portal and not state.player %}
+  <details class="panel account"{% if login_error or (game and game.sync == 'pending') %} open{% endif %}>
+    <summary>Вход в «Рудзынг»</summary>
+    {% if login_error %}<p class="wrong" role="alert">Вход не удался. Проверь логин и пароль.</p>{% endif %}
+    <form method="post" action="{{ url_for('login') }}">
+      {{ csrf() }}
+      <label>Логин<input name="login" autocomplete="username" required maxlength="256"></label>
+      <label>Пароль<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+      <div class="account-actions">
+        <button class="button primary" type="submit">Войти</button>
+        <a class="portal-link" href="{{ register_url }}" target="_blank" rel="noopener noreferrer">Зарегистрироваться</a>
+      </div>
+    </form>
+  </details>
+  {% endif %}
+</main>
+</body>
+</html>
