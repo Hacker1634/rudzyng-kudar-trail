@@ -23,6 +23,7 @@ def new_game(mission, rounds):
         "round": 0,
         "mistakes": 0,
         "hints": 0,
+        "reveals": 0,
         "revision": 0,
         "started": time.time(),
         "seconds": None,
@@ -34,27 +35,39 @@ def new_game(mission, rounds):
 
 def reset_round(game, puzzle):
     size, cells, path = next_board(puzzle["word"], game["mission"])
-    game.update(size=size, cells=cells, path=path, ends=[], hinted=False, answer=False, notice=None)
+    game.update(size=size, cells=cells, path=path, found=0, answer=False, revealed=False, notice=None, wrong_tile=None)
 
 
-def check_path(game):
-    try:
-        ends = json.loads(request.form.get("ends", "[]"))
-    except ValueError:
+def found_count(game):
+    if "found" in game:
+        return game["found"]
+    return len(game["path"]) if game["answer"] else int(game.get("hinted", False))
+
+
+def advance_letter(game, notice):
+    game["found"] = found_count(game) + 1
+    game["answer"] = game["found"] == len(game["path"])
+    game["notice"] = "correct" if game["answer"] else notice
+
+
+def select_letter(game):
+    raw = request.form.get("tile", "")
+    if not (raw.isascii() and raw.isdecimal() and len(raw) <= 2):
         abort(400)
-    if (not isinstance(ends, list) or len(ends) != 2 or
-            any(type(index) is not int or not 0 <= index < len(game["cells"]) for index in ends)
-            or ends[0] == ends[1]):
+    tile = int(raw)
+    if tile >= len(game["cells"]):
         abort(400)
-    game["ends"] = ends
-    if set(ends) == {game["path"][0], game["path"][-1]}:
-        game.update(answer=True, notice="correct")
-        return
-    game["mistakes"] += 1
-    game["notice"] = "wrong"
+    found = found_count(game)
+    if tile == game["path"][found]:
+        advance_letter(game, "letter")
+    elif tile not in game["path"][:found]:
+        game["mistakes"] += 1
+        game.update(notice="wrong", wrong_tile=tile)
 
 
 def score(game):
+    if game.get("reveals", 0):
+        return 1
     return (3, 2, 2, 1)[game["hints"]]
 
 
@@ -202,6 +215,7 @@ def create_app(config=None, portal=None):
         next_mission = next((entry for entry, _ in entries if game and entry["MissionId"] > game["mission"]), None)
         return render_template(
             "game.html", state=state, game=game, mission=mission, entries=entries, puzzle=puzzle,
+            found=found_count(game) if game else 0,
             round_count=len(rounds), next_mission=next_mission,
             hint_limit=HINT_LIMIT, points=score(game) if game else None, login_error=request.args.get("login") == "error",
             register_url=PORTAL_URL + "/Account/Register",
@@ -232,16 +246,21 @@ def create_app(config=None, portal=None):
     @app.post("/move")
     def move():
         finished = False
+        letter_request = "tile" in request.form
+        stream_letter = letter_request and request.headers.get("Accept") == "application/json"
         with transaction() as db:
             state = load(db)
             verify(state)
             game = state["game"]
-            if not game_matches(game) or game["seconds"] is not None:
+            if not game_matches(game) or game["seconds"] is not None or (letter_request and game["answer"]):
+                if stream_letter:
+                    return {"reload": True}, 409
                 return redirect(url_for("home"), 303)
             _, rounds = catalog.get(game["mission"])
             puzzle = rounds[game["round"]]
             action = request.form.get("action")
             game["notice"] = None
+            game["wrong_tile"] = None
             if action == "next" and game["answer"]:
                 if game["round"] + 1 == len(rounds):
                     game["seconds"] = max(0, round(time.time() - game["started"]))
@@ -252,17 +271,27 @@ def create_app(config=None, portal=None):
                 else:
                     game["round"] += 1
                     reset_round(game, rounds[game["round"]])
-            elif action == "hint" and not game["answer"] and not game["hinted"] and game["hints"] < HINT_LIMIT:
+            elif action == "hint" and not game["answer"] and game["hints"] < HINT_LIMIT:
                 game["hints"] += 1
-                game.update(hinted=True, ends=[game["path"][0]], notice="hint")
-            elif action == "check" and not game["answer"]:
-                check_path(game)
+                advance_letter(game, "hint")
+            elif action == "reveal" and not game["answer"]:
+                game["reveals"] = game.get("reveals", 0) + 1
+                game.update(found=len(game["path"]), answer=True, revealed=True)
+            elif letter_request and not game["answer"]:
+                select_letter(game)
             else:
                 abort(400)
             game["revision"] += 1
             save(db, state)
         if finished:
             submit_score()
+        if stream_letter:
+            return {
+                "revision": game["revision"],
+                "found": found_count(game),
+                "wrong": game["notice"] == "wrong",
+                "word": puzzle["word"] if game["answer"] else None,
+            }
         return redirect(url_for("home"), 303)
 
     @app.post("/login")

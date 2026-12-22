@@ -75,14 +75,14 @@
     <div class="workspace">
       <aside class="clue">
         <div>
-          <p class="label">{{ "Слово найдено" if game.answer else "Найди слово" }}</p>
+          <p class="label" id="clue-label">{{ "Ответ открыт" if game.get("revealed") else "Слово найдено" if game.answer else "Найди слово" }}</p>
           {% if game.answer %}
-          <h2 lang="os">{{ puzzle.word }}</h2>
-          <p class="length">{{ puzzle.clue }}</p>
+          <h2 id="clue-title" lang="os">{{ puzzle.word }}</h2>
+          <p class="length" id="clue-meta">{{ puzzle.clue }}</p>
           {% else %}
-          <h2>{{ puzzle.clue }}</h2>
+          <h2 id="clue-title">{{ puzzle.clue }}</h2>
           {% set length = puzzle.word|length %}
-          <p class="length">{{ length }} {{ "буквы" if length == 4 else "букв" }}</p>
+          <p class="length" id="clue-meta">{{ found }} из {{ length }} букв</p>
           {% endif %}
         </div>
         <img src="{{ url_for('static', filename='contours.webp') }}" width="410" height="280" alt="">
@@ -92,45 +92,43 @@
           {% else %}Ищи по строкам, столбцам и диагоналям.{% endif %}
         </p>
       </aside>
-      {% if not game.answer %}<input type="hidden" name="ends" value='{{ game.ends|tojson }}' id="ends">{% endif %}
+      {% set known = game.path[:found] %}
       <div class="letters" id="letters" role="group" aria-label="Буквенное поле"
-           data-size="{{ game.size }}" data-length="{{ puzzle.word|length }}"{% if game.hinted and not game.answer %} data-hint="{{ game.path[0] }}"{% endif %}>
+           data-size="{{ game.size }}" data-length="{{ puzzle.word|length }}">
         {% for row in game.cells|batch(game.size) %}
         {% set row_number = loop.index0 %}
         <div class="letter-row">
           {% for letter in row %}
           {% set tile = row_number * game.size + loop.index0 %}
-          <button class="tile{% if game.answer and tile in game.path %} found{% endif %}"
-                  data-tile="{{ tile }}" type="button" aria-pressed="{{ 'true' if game.answer and tile in game.path else 'false' }}"
+          <button class="tile{% if tile in known %} found{% elif tile == game.get('wrong_tile') %} wrong-tile{% endif %}"
+                  data-tile="{{ tile }}" type="submit" name="tile" value="{{ tile }}" aria-pressed="{{ 'true' if tile in known else 'false' }}"
                   aria-label="{{ letter }}, строка {{ row_number + 1 }}, столбец {{ loop.index }}"
-                  {% if game.answer %} disabled{% elif tile != 0 %} tabindex="-1"{% endif %}><span lang="os">{{ letter }}</span></button>
+                  {% if game.answer %} disabled{% else %} tabindex="{{ 0 if tile == 0 else -1 }}"{% endif %}><span lang="os">{{ letter }}</span></button>
           {% endfor %}
         </div>
         {% endfor %}
       </div>
     </div>
     <div class="actions">
-      {% if game.answer %}
-      <span></span>
-      <p class="feedback correct" id="feedback" role="status">Верно!</p>
-      <button class="button primary" type="submit" name="action" value="next">
-        {{ "Итог миссии" if game.round + 1 == round_count else "Дальше" }} <span aria-hidden="true">→</span>
-      </button>
-      {% else %}
-      <button class="button secondary" type="submit" name="action" value="hint"{% if game.hints >= hint_limit or game.hinted %} disabled{% endif %}>
+      <button class="button secondary" type="submit" name="action" value="hint" id="hint"
+              {% if game.answer %}hidden{% elif game.hints >= hint_limit %}disabled{% endif %}>
         Подсказка <span class="hint-count">{{ hint_limit - game.hints }}</span>
       </button>
-      <p class="feedback{% if game.notice == 'wrong' %} wrong{% endif %}" id="feedback" role="status">
-        {% if game.notice == 'wrong' %}На этой линии другое слово. Попробуй ещё.
-        {% elif game.notice == 'hint' %}Первая буква подсвечена. Найди последнюю.
-        {% else %}Выбери первую и последнюю буквы.{% endif %}
+      <p class="feedback{% if game.answer %} correct{% elif game.notice == 'wrong' %} wrong{% endif %}" id="feedback" role="status">
+        {% if game.get("revealed") %}Ответ открыт. За миссию можно получить 1 балл.
+        {% elif game.answer %}Слово найдено!
+        {% elif game.notice == 'wrong' %}Эта буква не подходит. Попробуй другую.
+        {% elif game.notice == 'hint' and game.hints < hint_limit %}Подсказка открыла букву. Продолжай со следующей.
+        {% elif game.hints >= hint_limit %}Подсказки закончились. Если застрял, нажми «Показать слово».
+        {% elif found %}Выбери следующую букву.
+        {% else %}Нажимай буквы слова по порядку.{% endif %}
       </p>
-      <button class="button primary" type="submit" name="action" value="check" id="check" disabled>
-        Проверить <span aria-hidden="true">→</span>
+      <button class="button secondary" type="submit" name="action" value="reveal" id="reveal"
+              title="С открытым ответом за миссию начисляется 1 балл"{% if game.answer %} hidden{% endif %}>Показать слово</button>
+      <button class="button primary" type="submit" name="action" value="next" id="next"{% if not game.answer %} hidden{% endif %}>
+        {{ "Итог миссии" if game.round + 1 == round_count else "Дальше" }} <span aria-hidden="true">→</span>
       </button>
-      {% endif %}
     </div>
-    {% if not game.answer %}<noscript><p class="notification">Для выбора букв включи JavaScript.</p></noscript>{% endif %}
   </form>
   {% else %}
   <section class="panel result">
@@ -144,6 +142,7 @@
       <div><dt>Подсказки</dt><dd>{{ game.hints }}</dd></div>
       <div><dt>Время</dt><dd>{{ game.seconds }} с</dd></div>
     </dl>
+    {% if game.get("reveals") %}<p class="portal-status">Открыто слов {{ game.reveals }}.</p>{% endif %}
     {% if game.sync == 'saved' %}<p class="portal-status">Баллы отправлены в «Рудзынг».</p>
     {% elif game.sync == 'unknown' %}<p class="portal-status">«Рудзынг» не подтвердил получение баллов.</p>
     {% elif game.sync == 'pending' %}<p class="portal-status">Войди, чтобы сохранить баллы в «Рудзынге».</p>{% endif %}

@@ -1,98 +1,98 @@
 const letters = document.querySelector("#letters");
-const input = document.querySelector("#ends");
+const play = document.querySelector("#play");
 
-if (letters && input) {
+if (letters && play) {
     const buttons = Array.from(letters.querySelectorAll("[data-tile]"));
     const size = Number(letters.dataset.size);
-    const expected = Number(letters.dataset.length);
-    const hint = letters.dataset.hint === undefined ? null : Number(letters.dataset.hint);
-    const check = document.querySelector("#check");
+    const length = Number(letters.dataset.length);
     const feedback = document.querySelector("#feedback");
-    let ends = JSON.parse(input.value);
-    let pointerStart = null;
-    let ignoreClick = false;
-    let focused = ends[0] ?? 0;
+    const clue = document.querySelector("#clue-title");
+    const meta = document.querySelector("#clue-meta");
+    const next = document.querySelector("#next");
+    let busy = false;
 
-    function pathBetween(start, end) {
-        const rowChange = Math.floor(end / size) - Math.floor(start / size);
-        const columnChange = end % size - start % size;
-        if (rowChange && columnChange && Math.abs(rowChange) !== Math.abs(columnChange)) {
-            return [];
+    function finishWord(word) {
+        meta.textContent = clue.textContent;
+        clue.textContent = word;
+        clue.lang = "os";
+        document.querySelector("#clue-label").textContent = "Слово найдено";
+        document.querySelector(".segments .current")?.classList.replace("current", "done");
+        for (const button of buttons) {
+            button.disabled = true;
         }
-        const length = Math.max(Math.abs(rowChange), Math.abs(columnChange)) + 1;
-        const stride = Math.sign(rowChange) * size + Math.sign(columnChange);
-        return Array.from({length}, (_, index) => start + index * stride);
+        document.querySelector("#hint").hidden = true;
+        document.querySelector("#reveal").hidden = true;
+        feedback.textContent = "Слово найдено!";
+        feedback.classList.add("correct");
+        next.hidden = false;
+        next.focus();
     }
 
-    function render() {
-        const path = ends.length === 2 ? pathBetween(...ends) : [...ends];
-        for (const [index, button] of buttons.entries()) {
-            const selected = path.includes(index);
-            button.classList.toggle("selected", selected);
-            button.classList.toggle("wrong-path", selected && feedback.classList.contains("wrong"));
-            button.classList.toggle("endpoint", ends.includes(index));
-            button.classList.toggle("hint", hint === index);
-            button.setAttribute("aria-pressed", String(selected));
-            button.tabIndex = index === focused ? 0 : -1;
-        }
-        input.value = JSON.stringify(ends);
-        check.disabled = path.length !== expected;
-        return path.length;
-    }
-
-    function select(start, end) {
-        feedback.classList.remove("wrong");
-        if (end === undefined) {
-            ends = ends.length === 1 && ends[0] === start ? [] : [start];
-        } else if (pathBetween(start, end).length) {
-            ends = [start, end];
-        } else {
-            ends = [end];
-            feedback.textContent = "Выбери две буквы на одной прямой.";
-            render();
+    play.addEventListener("submit", async event => {
+        const button = event.submitter;
+        if (busy) {
+            event.preventDefault();
             return;
         }
-        const length = render();
-        if (ends.length === 2 && length === expected) {
-            feedback.textContent = "Линия готова к проверке.";
-        } else if (ends.length === 2) {
-            feedback.textContent = `Нужно выбрать слово из ${expected} букв.`;
-        } else {
-            feedback.textContent = ends.length ? "Теперь выбери последнюю букву." : "Выбери первую и последнюю буквы.";
-        }
-    }
-
-    letters.addEventListener("click", event => {
-        if (ignoreClick) {
-            ignoreClick = false;
+        if (!button?.matches("[data-tile]")) {
             return;
         }
-        const tile = event.target.closest("[data-tile]");
-        if (tile) {
-            const index = Number(tile.dataset.tile);
-            focused = index;
-            if (ends.length === 1 && ends[0] !== index) {
-                select(ends[0], index);
-            } else {
-                select(index);
+        event.preventDefault();
+        if (button.classList.contains("found")) {
+            return;
+        }
+        busy = true;
+        const payload = new FormData(play);
+        payload.set("tile", button.value);
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        try {
+            const response = await fetch(play.getAttribute("action"), {
+                method: "POST",
+                body: payload,
+                headers: {Accept: "application/json"},
+                signal: controller.signal,
+            });
+            if (response.status === 409) {
+                window.location.reload();
+                return;
             }
+            if (!response.ok) {
+                throw new Error("Letter request failed");
+            }
+            const result = await response.json();
+            for (const input of document.querySelectorAll('input[name="revision"]')) {
+                input.value = result.revision;
+            }
+            letters.querySelector(".wrong-tile")?.classList.remove("wrong-tile");
+            feedback.classList.toggle("wrong", result.wrong);
+            if (result.wrong) {
+                button.classList.add("wrong-tile");
+                feedback.textContent = "Эта буква не подходит. Попробуй другую.";
+                return;
+            }
+            button.classList.add("found");
+            button.setAttribute("aria-pressed", "true");
+            meta.textContent = `${result.found} из ${length} букв`;
+            feedback.textContent = "Верно. Выбери следующую букву.";
+            if (result.word) {
+                finishWord(result.word);
+            }
+        } catch {
+            feedback.classList.add("wrong");
+            feedback.textContent = "Не удалось проверить букву. Попробуй ещё раз.";
+        } finally {
+            clearTimeout(timeout);
+            busy = false;
         }
     });
 
-    letters.addEventListener("pointerdown", event => {
-        ignoreClick = false;
-        const tile = event.target.closest("[data-tile]");
-        pointerStart = event.pointerType === "mouse" && event.button === 0 && tile ? Number(tile.dataset.tile) : null;
-    });
-
-    letters.addEventListener("pointerup", event => {
-        const tile = event.target.closest("[data-tile]");
-        if (pointerStart !== null && tile && Number(tile.dataset.tile) !== pointerStart) {
-            focused = Number(tile.dataset.tile);
-            select(pointerStart, focused);
-            ignoreClick = true;
+    letters.addEventListener("focusin", event => {
+        const button = event.target.closest("[data-tile]");
+        if (button) {
+            letters.querySelector('[tabindex="0"]')?.setAttribute("tabindex", "-1");
+            button.tabIndex = 0;
         }
-        pointerStart = null;
     });
 
     letters.addEventListener("keydown", event => {
@@ -107,20 +107,9 @@ if (letters && input) {
             ArrowLeft: index % size ? -1 : 0,
             ArrowRight: index % size < size - 1 ? 1 : 0,
         };
-        if (event.key === "Escape") {
+        if (Object.hasOwn(steps, event.key)) {
             event.preventDefault();
-            ends = [];
-            feedback.classList.remove("wrong");
-            feedback.textContent = "Выбери первую и последнюю буквы.";
-            render();
-        } else if (Object.hasOwn(steps, event.key)) {
-            event.preventDefault();
-            focused = index + steps[event.key];
-            buttons[index].tabIndex = -1;
-            buttons[focused].tabIndex = 0;
-            buttons[focused].focus();
+            buttons[index + steps[event.key]].focus();
         }
     });
-
-    render();
 }
